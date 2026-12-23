@@ -130,6 +130,100 @@ let ais = [];
 // items: 'mushroom' boost, 'banana' drop-behind hazard, 'star' invincible boost
 let playerItem=null,boostT=0,starT=0,spinT=0;
 let bananas=[];
+// ---------- sound: WebAudio synth, no external files ----------
+// Engine hum follows speed; short blips for item pickup, collisions,
+// countdown lights and the finish. AudioContext is created lazily on the
+// first key press / tap (browser autoplay policy). M toggles mute.
+const Snd={
+  ctx:null,master:null,engOsc:null,engSub:null,engGain:null,engFilter:null,muted:false,
+  prevItem:null,prevShake:0,prevState:'select',prevCount:4,
+  ensure(){
+    if(this.ctx){if(this.ctx.state==='suspended')this.ctx.resume();return;}
+    const AC=window.AudioContext||window.webkitAudioContext;
+    if(!AC)return;
+    this.ctx=new AC();
+    this.master=this.ctx.createGain();this.master.gain.value=this.muted?0:0.9;
+    this.master.connect(this.ctx.destination);
+    // engine: sawtooth + sub-square through a lowpass, gain by throttle
+    this.engFilter=this.ctx.createBiquadFilter();
+    this.engFilter.type='lowpass';this.engFilter.frequency.value=420;this.engFilter.Q.value=2;
+    this.engGain=this.ctx.createGain();this.engGain.gain.value=0;
+    this.engOsc=this.ctx.createOscillator();this.engOsc.type='sawtooth';this.engOsc.frequency.value=55;
+    this.engSub=this.ctx.createOscillator();this.engSub.type='square';this.engSub.frequency.value=28;
+    const subGain=this.ctx.createGain();subGain.gain.value=0.55;
+    this.engOsc.connect(this.engFilter);this.engSub.connect(subGain);subGain.connect(this.engFilter);
+    this.engFilter.connect(this.engGain);this.engGain.connect(this.master);
+    this.engOsc.start();this.engSub.start();
+  },
+  tone(freq,dur,type,vol,when,slideTo){
+    if(!this.ctx||this.muted)return;
+    const t=this.ctx.currentTime+(when||0);
+    const o=this.ctx.createOscillator(),g=this.ctx.createGain();
+    o.type=type||'sine';o.frequency.setValueAtTime(freq,t);
+    if(slideTo)o.frequency.exponentialRampToValueAtTime(slideTo,t+dur);
+    g.gain.setValueAtTime(vol||0.16,t);
+    g.gain.exponentialRampToValueAtTime(0.0001,t+dur);
+    o.connect(g);g.connect(this.master);o.start(t);o.stop(t+dur+0.02);
+  },
+  thud(){
+    if(!this.ctx||this.muted)return;
+    const t=this.ctx.currentTime,len=this.ctx.sampleRate*0.18;
+    const buf=this.ctx.createBuffer(1,len,this.ctx.sampleRate);
+    const d=buf.getChannelData(0);
+    for(let i=0;i<len;i++)d[i]=(Math.random()*2-1)*(1-i/len);
+    const src=this.ctx.createBufferSource();src.buffer=buf;
+    const f=this.ctx.createBiquadFilter();f.type='lowpass';f.frequency.value=300;
+    const g=this.ctx.createGain();g.gain.value=0.5;
+    src.connect(f);f.connect(g);g.connect(this.master);src.start(t);
+    this.tone(70,0.22,'sine',0.35,0,38);
+  },
+  pickup(){this.tone(880,0.09,'square',0.10);this.tone(1318,0.12,'square',0.10,0.07);},
+  useItem(it){
+    if(it==='mushroom')this.tone(440,0.35,'sawtooth',0.10,0,1180);
+    else if(it==='star'){[1046,1318,1568,2093].forEach((f,i)=>this.tone(f,0.14,'triangle',0.14,i*0.07));}
+    else this.tone(620,0.18,'sine',0.14,0,240);
+  },
+  fanfare(){[523,659,784,1046].forEach((f,i)=>this.tone(f,0.32,'triangle',0.18,i*0.13));},
+  toggleMute(){
+    this.muted=!this.muted;
+    if(this.master)this.master.gain.value=this.muted?0:0.9;
+    msg=this.muted?'SOUND OFF':'SOUND ON';msgT=0.9;
+  },
+  tick(){
+    if(!this.ctx)return;
+    const pct=clamp(speed/MAX_SPEED,0,1.35);
+    const racing=state==='racing'||state==='finished';
+    const rpm=racing?55+pct*235+(keys.gas?26:0)+(boostT>0||starT>0?40:0):50;
+    const t=this.ctx.currentTime;
+    this.engOsc.frequency.setTargetAtTime(rpm,t,0.06);
+    this.engSub.frequency.setTargetAtTime(rpm/2,t,0.06);
+    this.engFilter.frequency.setTargetAtTime(320+pct*1500,t,0.08);
+    const vol=this.muted?0:(racing?0.035+pct*0.075:0.012);
+    this.engGain.gain.setTargetAtTime(vol,t,0.09);
+    // event blips, detected from game state transitions
+    if(playerItem&&!this.prevItem)this.pickup();
+    if(!playerItem&&this.prevItem&&state==='racing')this.useItem(this.prevItem);
+    this.prevItem=playerItem;
+    if(shake>0.65&&this.prevShake<=0.65)this.thud();
+    this.prevShake=shake;
+    if(state==='countdown'){
+      const c=Math.ceil(countT);
+      if(c!==this.prevCount&&c>=1&&c<=3)this.tone(440,0.16,'square',0.14);
+      this.prevCount=c;
+    }
+    if(state==='racing'&&this.prevState==='countdown')this.tone(880,0.4,'square',0.16);
+    if(state==='finished'&&this.prevState!=='finished')this.fanfare();
+    this.prevState=state;
+  }
+};
+addEventListener('keydown',e=>{
+  Snd.ensure();
+  const k=e.key.toLowerCase();
+  if(k==='m'){Snd.toggleMute();e.stopPropagation();}
+  else if(k==='n'&&state==='finished')state='select';
+},true);
+addEventListener('pointerdown',()=>Snd.ensure(),true);
+setInterval(()=>Snd.tick(),50);
 const ITEM_TYPES=['mushroom','banana','star'];
 function randomItem(){return ITEM_TYPES[Math.floor(Math.random()*3)];}
 function usePlayerItem(){
@@ -170,7 +264,7 @@ addEventListener('keydown',e=>{
   }
   else if(k===' '&&state==='racing')usePlayerItem();
   else if(k==='r'){if(state==='finished'||state==='racing')resetRace();}
-  else if(k==='m'&&state==='finished'){state='select';}
+  // N (change track) and M (mute) are handled by the capture-phase listener above.
   if(k.startsWith('arrow')||k===' ')e.preventDefault();
 });
 addEventListener('keyup',e=>{
@@ -1005,6 +1099,43 @@ function drawHUD() {
   }
   ctx.fillStyle='#fab005';ctx.beginPath();ctx.arc(W/2-188+376*prog,26,6.5,0,7);ctx.fill();
   ctx.strokeStyle='#212529';ctx.lineWidth=2;ctx.stroke();
+  // minimap: track outline integrated from segment curves (cached per
+  // track), one dot per racer at their lap fraction, player ringed
+  if(state!=='finished'){
+    if(drawHUD.mapTrack!==currentTrack||!drawHUD.mapPts){
+      let heading=0,mx=0,my=0,minX=0,maxX=0,minY=0,maxY=0;
+      const raw=[];
+      for(let i=0;i<segments.length;i+=4){
+        heading+=segments[i].curve*0.0035;
+        mx+=Math.sin(heading)*4;my-=Math.cos(heading)*4;
+        raw.push([mx,my]);
+        if(mx<minX)minX=mx;if(mx>maxX)maxX=mx;
+        if(my<minY)minY=my;if(my>maxY)maxY=my;
+      }
+      const sc=Math.min(118/Math.max(1,maxX-minX),84/Math.max(1,maxY-minY));
+      drawHUD.mapPts=raw.map(p=>[(p[0]-(minX+maxX)/2)*sc,(p[1]-(minY+maxY)/2)*sc]);
+      drawHUD.mapTrack=currentTrack;
+    }
+    const mapX=W-96,mapY=172,pts=drawHUD.mapPts;
+    panel(W-176,112,160,122);
+    ctx.strokeStyle='rgba(255,255,255,0.75)';ctx.lineWidth=5;ctx.lineJoin='round';
+    ctx.beginPath();
+    pts.forEach((p,i)=>{if(i===0)ctx.moveTo(mapX+p[0],mapY+p[1]);else ctx.lineTo(mapX+p[0],mapY+p[1]);});
+    ctx.closePath();ctx.stroke();
+    ctx.strokeStyle='rgba(20,24,48,0.9)';ctx.lineWidth=2;ctx.stroke();
+    // start/finish tick
+    ctx.fillStyle='#fff';ctx.fillRect(mapX+pts[0][0]-4,mapY+pts[0][1]-2,8,4);
+    const dotAt=(dist,color,r,ring)=>{
+      const frac=((dist%trackLength)+trackLength)%trackLength/trackLength;
+      const p=pts[Math.floor(frac*pts.length)%pts.length];
+      ctx.fillStyle=color;ctx.beginPath();ctx.arc(mapX+p[0],mapY+p[1],r,0,7);ctx.fill();
+      ctx.strokeStyle=ring?'#fff':'rgba(0,0,0,0.6)';ctx.lineWidth=ring?2.2:1.2;ctx.stroke();
+    };
+    for(const a of ais)dotAt(a.dist,a.color,4,false);
+    dotAt(totalDist,'#fab005',5.5,true);
+    ctx.textAlign='center';ctx.fillStyle='#aee3ff';ctx.font='800 12px Arial';
+    ctx.fillText(TRACKS[currentTrack].name.toUpperCase(),mapX,226);
+  }
   // title / controls hint
   if(state==='countdown'){
     ctx.textAlign='center';
@@ -1052,7 +1183,7 @@ function drawHUD() {
       ctx.textAlign='right';ctx.fillText(r.time===Infinity?'DNF':fmtTime(r.time),W/2+200,y);
     });
     ctx.textAlign='center';ctx.fillStyle='#aee3ff';ctx.font='800 21px Arial';
-    ctx.fillText('Press R or tap to race again - M to change track',W/2,H/2+158);
+    ctx.fillText('Press R or tap to race again - N to change track - M for sound',W/2,H/2+158);
   }
 }
 let last=performance.now();
