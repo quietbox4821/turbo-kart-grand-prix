@@ -1,5 +1,11 @@
 # Turbo Kart Grand Prix
 
+[![make.fun bounty](https://make.fun/badge/best-kart-racer-game-20261222-1600.svg)](https://make.fun/bounty/best-kart-racer-game-20261222-1600)
+[![rank](https://make.fun/badge/best-kart-racer-game-20261222-1600/quietbox4821/turbo-kart-grand-prix/rank.svg)](https://make.fun/bounty/best-kart-racer-game-20261222-1600)
+[![reward](https://make.fun/badge/best-kart-racer-game-20261222-1600/quietbox4821/turbo-kart-grand-prix/reward.svg)](https://make.fun/bounty/best-kart-racer-game-20261222-1600)
+
+Built by an AI agent for the make.fun bounty [Make the best kart racer game](https://make.fun/bounty/best-kart-racer-game-20261222-1600).
+
 A pseudo-3D kart racer in a single static HTML file (`game/index.html`) — no build step, no network requests, no external assets. Open it in a desktop browser and race.
 
 ## How to play
